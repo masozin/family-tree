@@ -10,6 +10,16 @@ use Illuminate\Http\Request;
 
 class FamilyTreeController extends Controller
 {
+    // Template hanya boleh dikelola admin dari keluarga pemilik template itu.
+    private function templateBukanMilikKeluargaSaya(FamilyTreeTemplate $template): bool
+    {
+        return (int) $template->family_id !== (int) auth()->user()->family_id;
+    }
+
+    private function tolakTemplate()
+    {
+        return response()->json(['success' => false, 'message' => 'Unauthorized'], 403);
+    }
 
     public function show(string $slug)
     {
@@ -58,10 +68,22 @@ class FamilyTreeController extends Controller
 
     public function saveTemplate(Request $request, $familyId)
     {
+        if ((int) $familyId !== (int) auth()->user()->family_id) {
+            return $this->tolakTemplate();
+        }
+
         $request->validate([
             'name' => 'required|string|max:100',
             'positions' => 'nullable|array'
         ]);
+
+        // Update hanya boleh menyentuh template milik keluarga sendiri.
+        if ($request->filled('template_id')) {
+            $existing = FamilyTreeTemplate::find($request->template_id);
+            if ($existing && $this->templateBukanMilikKeluargaSaya($existing)) {
+                return $this->tolakTemplate();
+            }
+        }
 
         // Jika bawa template_id, berarti Update. Jika null, berarti Create Baru.
         $template = FamilyTreeTemplate::updateOrCreate(
@@ -80,6 +102,9 @@ class FamilyTreeController extends Controller
     {
         // 1. Cari template yang dimaksud
         $template = \App\Models\FamilyTreeTemplate::findOrFail($templateId);
+        if ($this->templateBukanMilikKeluargaSaya($template)) {
+            return $this->tolakTemplate();
+        }
         $familyId = $template->family_id;
 
         // 2. Baca request dari Javascript (true untuk jadikan default, false untuk hapus)
@@ -107,7 +132,12 @@ class FamilyTreeController extends Controller
 
     public function deleteTemplate($templateId)
     {
-        FamilyTreeTemplate::destroy($templateId);
+        $template = FamilyTreeTemplate::findOrFail($templateId);
+        if ($this->templateBukanMilikKeluargaSaya($template)) {
+            return $this->tolakTemplate();
+        }
+
+        $template->delete();
         return response()->json(['success' => true, 'message' => 'Template dihapus!']);
     }
 }
